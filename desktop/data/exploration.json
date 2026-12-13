@@ -1,0 +1,11 @@
+{
+  "hint_after": 10,
+  "strong_after": 25,
+  "hint_period": 6,
+  "strong_period": 6,
+  "pulse_duration": 0.7,
+  "hint_alpha": 0.18,
+  "strong_alpha": 0.22,
+  "comment_seconds": 6.0,
+  "click_cooldown": 0.35
+}
