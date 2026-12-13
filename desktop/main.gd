@@ -62,6 +62,7 @@ var ui_confirm_count=0
 var dialogue_delay=0.0
 
 func _ready():
+	get_tree().auto_accept_quit=false
 	Engine.max_fps = 60
 	bridge = JSON.parse_string(FileAccess.get_file_as_string("res://data/bridge.json"))
 	var manifest = JSON.parse_string(FileAccess.get_file_as_string("res://data/frames.json"))
@@ -85,6 +86,10 @@ func _ready():
 	menu()
 	# Deterministic renderer capture used by the QA harness.
 	for arg in OS.get_cmdline_user_args():
+		if arg=="--smoke":
+			await get_tree().create_timer(1.0).timeout
+			print("AFTERGLOW_MENU_READY")
+			shutdown();return
 		if arg.begins_with("--capture="):
 			var target = arg.trim_prefix("--capture=")
 			if target != "menu":
@@ -94,7 +99,7 @@ func _ready():
 				if capture_scene in ["bridge", "meeting"]: chapter = "02 / ЧЁРНЫЙ МОСТ"
 				elif capture_scene in ["corridor", "archive"]: chapter = "03 / ПОД РЕЕСТРОМ"
 				elif capture_scene == "dawn": chapter = "04 / ПОСЛЕСВЕЧЕНИЕ"
-				enter_node(); age = 12; reveal = 10000; fade = 0;dialogue_delay=0
+				enter_node(false); age = 12; reveal = 10000; fade = 0;dialogue_delay=0
 				if target=="start":prologue.elapsed=84
 				if target=="start2":prologue.part=1;prologue.elapsed=13
 				if target=="bridge_end":story.x=10615
@@ -167,6 +172,7 @@ func enter_node(save=true):
 	Input.set_default_cursor_shape(Input.CURSOR_ARROW)
 	var n=story.node(); var scene=n.get("background",n.get("scene","city"))
 	if n.has("chapter"):chapter=n["chapter"]
+	if scene!=last_scene:textures.clear()
 	fade=0.8 if scene!=last_scene else 0.0
 	last_scene=scene
 	dialogue_delay=fade+directing.room_pause if story.id=="intro3" else 0.0
@@ -184,6 +190,7 @@ func enter_node(save=true):
 		notice_text=n.notice;notices_seen.append(story.id)
 	var kind=n.get("kind","line")
 	if kind=="walk":story.x=minf(story.x,n.get("movement_limit",n.length))
+	if story.id in ["cut","notch"]:play(fx,"bell.ogg")
 	if story.id in ["transmit","glass_walk"]:play(fx,"print.ogg")
 	if kind=="ring":play(fx,"bell.ogg")
 	apply_settings()
@@ -206,7 +213,7 @@ func enter_node(save=true):
 		shade(ui,Rect2(48,top,1824,1080-top),Color(0.025,0.04,0.052,0.94))
 		shade(ui,Rect2(75,top,80,3),AMBER)
 		label(ui,n.get("speaker",""),Vector2(80,top+23),21,AMBER)
-		body=RichTextLabel.new();body.position=Vector2(80,top+66);body.size=Vector2(1735,420 if n.get("layout")=="long" else (155 if n.has("choices") else 190))
+		body=RichTextLabel.new();body.mouse_filter=Control.MOUSE_FILTER_IGNORE;body.position=Vector2(80,top+66);body.size=Vector2(1735,420 if n.get("layout")=="long" else (155 if n.has("choices") else 190))
 		body.add_theme_font_override("normal_font",font);body.add_theme_font_size_override("normal_font_size",28 if n.get("layout")=="long" else 31)
 		body.add_theme_color_override("default_color",INK);body.text=n.get("text","");body.scroll_active=false
 		body.visible_characters=0
@@ -235,7 +242,7 @@ func choose_answer(index):
 func advance():
 	if mode!="game" or panel_mode!="" or is_instance_valid(viewer): return
 	var n=story.node();var kind=n.get("kind","line")
-	if age<0.32 or fade>0:return
+	if age<0.42 or fade>0:return
 	if kind=="ring":return
 	if kind=="prologue":prologue.advance();return
 	if dialogue_delay>0:return
@@ -543,10 +550,12 @@ func show_credits():
 	var thanks=label(overlay,"Спасибо, что остались до утра",Vector2(0,900),28,INK,1920);thanks.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 
 func shutdown():
-	if mode=="game":save_slot(0,false)
+	set_process(false);set_process_unhandled_input(false)
+	if mode=="game" and not Array(OS.get_cmdline_user_args()).any(func(a):return a.begins_with("--capture=")):save_slot(0,false)
 	music.stop()
 	for player in [ambience,fx,footstep,inspect_sound,ui_select,ui_confirm]:player.stop();player.stream=null
 	textures.clear()
+	await get_tree().create_timer(0.25).timeout
 	await get_tree().process_frame
 	get_tree().quit()
 
@@ -717,3 +726,14 @@ func draw_city_lights():
 		var r=light.rect
 		var a=(0.5+0.32*sin(clock_time/float(light.period)*TAU+light.phase)+0.18*sin(clock_time/float(light.period)*2.31+light.phase*2))*directing.light_strength
 		draw_rect(Rect2(r[0],r[1],r[2],r[3]),Color(0.98,0.63,0.24,a))
+
+func _notification(what):
+	if what==NOTIFICATION_WM_CLOSE_REQUEST and is_node_ready():
+		get_tree().auto_accept_quit=false
+		shutdown()
+	if what==NOTIFICATION_EXIT_TREE:
+		if is_instance_valid(music):music.stop()
+		for player in [ambience,fx,footstep,inspect_sound,ui_select,ui_confirm]:
+			if is_instance_valid(player):
+				player.stop()
+				player.stream=null

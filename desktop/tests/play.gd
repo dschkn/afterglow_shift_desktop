@@ -37,6 +37,11 @@ func run():
 	game=load("res://main.tscn").instantiate()
 	root.add_child(game)
 	await process_frame
+	check(not game.story.restore({"version":1,"id":"trust_check"}),"invalid save")
+	game.music._process(2.2);check(game.music.gains[game.music.active]==1.0,"fade in")
+	game.music.transition("bridge.ogg",2);game.music._process(1.0)
+	check(game.music.gains[0]==0.5 and game.music.gains[1]==0.5,"crossfade")
+	game.music.paused=true;game.music._process(1.0);check(game.music.remaining==1,"pause music");game.music.paused=false
 	game.show_settings();check(game.panel_mode!="","settings");game.close_panel()
 	check(game.font.has_char(0x401) and game.font.has_char(0x44f),"glyphs")
 	for route in range(6):
@@ -96,6 +101,8 @@ func run():
 					game.show_pause();game.answer();check(story.id=="ring","paused")
 					game.close_panel();click(Vector2(240,988))
 				"walk":
+					for x in range(0,10860,5):
+						check(absf(game.route_y(x)-game.route_y(x+5))<12,"route discontinuity")
 					game.move_walker(-1,5)
 					check(story.x==20,"left edge")
 					press(KEY_E);check(story.id==id,"early meeting")

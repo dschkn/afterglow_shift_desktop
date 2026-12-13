@@ -11,6 +11,9 @@ var volume_db=-12.0
 var envelope=1.0
 var paused=false
 func _ready():
+	tree_exiting.connect(func():
+		for p in players:
+			if is_instance_valid(p):p.stop();p.stream=null)
 	for p in players:add_child(p)
 func transition(next:String,seconds=2.0,force=false):
 	if next==file and not force:return

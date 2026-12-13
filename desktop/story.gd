@@ -57,6 +57,8 @@ func snapshot() -> Dictionary:
 
 func restore(data) -> bool:
 	if not data is Dictionary or data.get("version") != 1: return false
+	if not data.get("id") is String or not data.get("chapter","") is String or not data.get("notices_seen",[]) is Array:return false
+	if graph.get(data.id,{}).get("kind")=="condition":return false
 	if not data.get("id", "") in graph and data.get("id")!="intro2": return false
 	if not data.get("flags") is Dictionary or not data.get("seen") is Array or not data.get("history") is Array: return false
 	if not (data.get("trust") is float or data.get("trust") is int): return false
