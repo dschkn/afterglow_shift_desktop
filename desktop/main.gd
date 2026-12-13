@@ -287,7 +287,7 @@ func _process(dt):
 		if body and not n.has("choices"):
 			body.visible_characters=int(reveal)
 			if reveal>=body.text.length():story.mark_read()
-		if kind=="wait" and age>=n.get("seconds",0):story.advance();enter_node()
+		if kind=="wait" and age>=maxf(n.get("seconds",0),body.text.length()/(settings.speed*directing.dialogue_speed_factor)+1.2):story.advance();enter_node()
 		click_lock=maxf(0,click_lock-dt)
 		if kind=="explore" and hint:
 			hint.text=n.ready if unlocked() else n.goal
