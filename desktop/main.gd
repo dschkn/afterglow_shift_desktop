@@ -10,7 +10,6 @@ var body: RichTextLabel
 var hint: Label
 var textures = {}
 var font = preload("res://assets/body.ttf")
-var pixel_font = preload("res://assets/type.ttf")
 var mode = "menu"
 var panel_mode = ""
 var age = 0.0
@@ -42,7 +41,8 @@ var walk_clock=0.0
 var ambience = AudioStreamPlayer.new()
 var fx = AudioStreamPlayer.new()
 var footstep = AudioStreamPlayer.new()
-var settings = {"music":0.45,"effects":0.5,"fullscreen":false,"speed":42.0}
+var reach=0.0
+var settings = {"eco":true,"music":0.45,"effects":0.5,"fullscreen":false,"speed":42.0}
 var bridge = {}
 var sections = []
 var room_frames = []
@@ -71,13 +71,13 @@ func _ready():
 	ambience.finished.connect(func(): ambience.play())
 	fx.finished.connect(func():
 		if mode == "game" and story.node().get("kind") == "ring": fx.play())
-	ui = Control.new(); add_child(ui)
+	ui = Control.new();ui.mouse_filter=Control.MOUSE_FILTER_IGNORE; add_child(ui)
 	ui.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	overlay = Control.new(); add_child(overlay)
 	var config = read_json("user://settings.json")
 	if config is Dictionary:
 		for key in settings:
-			if key == "fullscreen": settings[key] = bool(config.get(key,false))
+			if key in ["fullscreen","eco"]: settings[key] = bool(config.get(key,settings[key]))
 			elif config.get(key) is float or config.get(key) is int:
 				settings[key] = clampf(float(config[key]),15,100) if key == "speed" else clampf(float(config[key]),0,1)
 	apply_settings()
@@ -97,7 +97,9 @@ func _ready():
 				enter_node(); age = 12; reveal = 10000; fade = 0;dialogue_delay=0
 				if target=="start":prologue.elapsed=84
 				if target=="start2":prologue.part=1;prologue.elapsed=13
-				if target=="bridge_end":story.x=10645
+				if target=="bridge_end":story.x=10615
+				if target=="bridge_walk":story.x=430;moving=true;walk_clock=0.1
+				if target=="waiting":idle_time=0
 				if target in ["paper","faust"]:open_document(target+".png");viewer.opacity=1
 				portrait_age=1
 				for id in portrait_targets:portrait_values[id]=portrait_targets[id]
@@ -139,8 +141,8 @@ func shade(parent, rect: Rect2, color: Color):
 
 func menu():
 	mode="menu"; panel_mode=""; clear(ui);clear(overlay);overlay.size=Vector2.ZERO; body=null; hint=null
-	fx.stop();footstep.stop();ambience.stop();audio_key="menu"
-	music.envelope=1;music.transition("afterglow_shift_main.wav",directing.music_transition)
+	fade=0;ui.modulate.a=1;fx.stream_paused=false;fx.stop();footstep.stop();ambience.stop();audio_key="menu"
+	music.envelope=1;music.transition("city.ogg",directing.music_transition)
 	label(ui,tr_ui("A   N I G H T   O N   T H E   R I V E R"),Vector2(110,150),20,MUTED)
 	label(ui,"AFTERGLOW",Vector2(100,205),105)
 	label(ui,"S H I F T",Vector2(110,335),44,AMBER)
@@ -154,9 +156,10 @@ func menu():
 	button(ui,tr_ui("Quit"),Vector2(110,900),func(): shutdown(),470)
 	label(ui,tr_ui("HEADPHONES RECOMMENDED     /     DESKTOP EDITION"),Vector2(110,1012),18,MUTED)
 	if not cont.disabled: cont.grab_focus()
+	else:ui.get_child(5).grab_focus()
 
 func new_game():
-	story=Story.new(); story.enter("start");mode="game";last_scene="";notices_seen=[];enter_node()
+	facing=1;reach=0;story=Story.new(); story.enter("start");mode="game";last_scene="";notices_seen=[];enter_node()
 
 func enter_node(save=true):
 	clear(ui);clear(overlay);overlay.size=Vector2.ZERO;ui.modulate.a=1;panel_mode="";fx.stop();footstep.stop();inspect_text="";inspect_time=0
@@ -164,16 +167,16 @@ func enter_node(save=true):
 	Input.set_default_cursor_shape(Input.CURSOR_ARROW)
 	var n=story.node(); var scene=n.get("background",n.get("scene","city"))
 	if n.has("chapter"):chapter=n["chapter"]
-	if scene != last_scene: fade=0.8
+	fade=0.8 if scene!=last_scene else 0.0
 	last_scene=scene
 	dialogue_delay=fade+directing.room_pause if story.id=="intro3" else 0.0
 	var key="outside" if scene in ["city","room","call","bridge","meeting"] else "inside"
-	if scene=="dawn":key="dawn"
+	if scene=="dawn" or story.id in ["cut","notch"]:key="quiet"
 	if key!=audio_key:
 		audio_key=key;ambience.stop()
-		if key=="outside":play(ambience,"street_rain.mp3")
+		if key=="outside":play(ambience,"rain.ogg")
 		elif key=="inside":play(ambience,"archive_hum.wav")
-	var music_file="Symmetry.mp3" if scene=="city" else ("SCP-x1x.mp3" if scene=="bridge" else ("afterglow_shift_main.wav" if scene=="dawn" else ""))
+	var music_file=scene+".ogg" if story.id not in ["cut","notch","end2"] else ""
 	music.envelope=1;music.transition(music_file,directing.music_transition)
 	update_speaker_targets(n)
 	notice_text="";notice_age=0
@@ -181,7 +184,8 @@ func enter_node(save=true):
 		notice_text=n.notice;notices_seen.append(story.id)
 	var kind=n.get("kind","line")
 	if kind=="walk":story.x=minf(story.x,n.get("movement_limit",n.length))
-	if kind=="ring":play(fx,"nokia_ringtone.mp3")
+	if story.id in ["transmit","glass_walk"]:play(fx,"print.ogg")
+	if kind=="ring":play(fx,"bell.ogg")
 	apply_settings()
 	if kind=="prologue":
 		prologue.reset()
@@ -196,7 +200,7 @@ func enter_node(save=true):
 		button(ui,tr_ui("Return to title"),Vector2(335,640),menu,550)
 		story.mark_read()
 	elif kind in ["explore","walk"]:
-		hint=label(ui,"",Vector2(75,990),22,Color("a3a6a6"))
+		hint=label(ui,"",Vector2(75,990),26,Color("eae8da"))
 	else:
 		var top=570 if n.has("choices") else (510 if n.get("layout")=="long" else 750)
 		shade(ui,Rect2(48,top,1824,1080-top),Color(0.025,0.04,0.052,0.94))
@@ -212,15 +216,27 @@ func enter_node(save=true):
 			var choices=story.choices()
 			for i in range(choices.size()):
 				var index=i
-				button(ui,str(i+1)+"   "+choices[i]["text"],Vector2(80,800+i*72),func(): story.choose(index);enter_node(),1740,62)
-		elif kind=="ring":button(ui,tr_ui("Answer the call"),Vector2(80,960),advance,600)
+				button(ui,str(i+1)+"   "+choices[i]["text"],Vector2(80,800+i*72),func(): choose_answer(index),1740,62)
+		elif kind=="ring":button(ui,tr_ui("Answer the call"),Vector2(80,960),answer,600)
 		else:
 			pass # Keyboard shortcuts remain active without permanent instructions.
 	if save: save_slot(0,false)
 
+func answer():
+	if story.id=="ring" and age>0.6 and panel_mode=="":
+		story.advance()
+		enter_node()
+
+func choose_answer(index):
+	if age<0.45 or panel_mode!="" or not story.node().has("choices"):return
+	story.choose(index)
+	enter_node()
+
 func advance():
 	if mode!="game" or panel_mode!="" or is_instance_valid(viewer): return
 	var n=story.node();var kind=n.get("kind","line")
+	if age<0.32 or fade>0:return
+	if kind=="ring":return
 	if kind=="prologue":prologue.advance();return
 	if dialogue_delay>0:return
 	if kind in ["walk","explore","ending","wait"] or n.has("choices"):return
@@ -238,12 +254,12 @@ func _unhandled_input(event):
 			return
 		if panel_mode!="":return
 		if mode=="game":
-			if event.keycode==KEY_H:show_history()
-			elif event.keycode==KEY_E:interact()
+			if event.keycode==KEY_H or event.physical_keycode==KEY_H:show_history()
+			elif event.keycode==KEY_E or event.physical_keycode==KEY_E:interact()
 			elif event.keycode in [KEY_ENTER,KEY_SPACE]:advance()
 			elif event.keycode>=KEY_1 and event.keycode<=KEY_3 and story.node().has("choices"):
 				var i=event.keycode-KEY_1
-				if i<story.choices().size():story.choose(i);enter_node()
+				if i<story.choices().size():choose_answer(i)
 	if event is InputEventMouseButton and event.pressed and event.button_index==MOUSE_BUTTON_LEFT and panel_mode=="":
 		if mode=="game" and (story.node().get("kind")=="explore" or not object_at(event.position).is_empty()):click_object(event.position)
 		else:advance()
@@ -255,9 +271,10 @@ func _process(dt):
 	if panel_mode!="" or is_instance_valid(viewer):footstep.stop()
 	if is_instance_valid(viewer):queue_redraw();return
 	if mode=="game" and panel_mode=="":
-		age+=dt;notice_age+=dt;portrait_age+=dt;inspect_time=maxf(0,inspect_time-dt)
+		reach=maxf(0,reach-dt);age+=dt;notice_age+=dt;portrait_age+=dt;inspect_time=maxf(0,inspect_time-dt)
 		for id in portrait_targets:portrait_values[id]=lerpf(portrait_starts[id],portrait_targets[id],minf(1,portrait_age/directing.speaker_transition))
 		var n=story.node();var kind=n.get("kind","line")
+		if kind=="ending" and age>=4 and age-dt<4:show_credits()
 		if kind=="prologue":
 			var finished=prologue.tick(dt);music.envelope=1-prologue.opacity()
 			if finished:music.stop();story.advance();enter_node()
@@ -272,7 +289,11 @@ func _process(dt):
 			if reveal>=body.text.length():story.mark_read()
 		if kind=="wait" and age>=n.get("seconds",0):story.advance();enter_node()
 		click_lock=maxf(0,click_lock-dt)
-		if kind=="explore" or background_scene()=="room":
+		if kind=="explore" and hint:
+			hint.text=n.ready if unlocked() else n.goal
+			var focus=object_at(get_viewport().get_mouse_position())
+			if not focus.is_empty():hint.text+="     /     "+focus.name
+		if kind=="explore":
 			if (kind=="explore" or kind=="ring") and fade<=0:idle_time+=dt
 			var hovered=object_at(get_viewport().get_mouse_position())
 			Input.set_default_cursor_shape(Input.CURSOR_POINTING_HAND if not hovered.is_empty() else Input.CURSOR_ARROW)
@@ -280,13 +301,15 @@ func _process(dt):
 			var direction=int(Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT))-int(Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT))
 			move_walker(direction,dt)
 			step_clock+=dt
-			if moving:walk_clock+=dt
-			if moving and step_clock>directing.step_interval:play(footstep,"steps.mp3");step_clock=0
+			if moving:walk_clock+=dt;reach=0
+			music.envelope=0.62+0.38*absf(sin(story.x/1480.0))
+			ambience.volume_db=linear_to_db(settings.effects*(0.26+0.21*sin(story.x/650.0)))
+			if moving and step_clock>directing.step_interval:play(footstep,"steps.ogg");step_clock=0
 			if not moving:footstep.stop();step_clock=directing.step_interval
 			autosave_clock+=dt
 			if autosave_clock>4:save_slot(0,false);autosave_clock=0
 			if hint:
-				hint.text="Нажмите E" if near_exit() else ""
+				hint.text="E   Заговорить с Роем" if near_exit() else ("←   →     Идти по мосту" if story.x<700 else "")
 				hint.modulate.a=0.70+0.20*sin(clock_time*1.4)
 				for spot in n.get("hotspots",[]):
 					if absf(story.x-spot.x)<130:hint.text="E   "+spot.name
@@ -301,8 +324,8 @@ func interact():
 	for spot in n.get("hotspots",[]):
 		if absf(story.x-spot.x)<130:
 			if not story.flags.get(spot.flag,false):story.history.append({"speaker":"НАБЛЮДЕНИЕ","text":spot.text})
-			story.flags[spot.flag]=true;inspect_text=spot.text;inspect_time=8;save_slot(0,false);return
-	if near_exit():story.advance();enter_node()
+			reach=0.85;play(inspect_sound,"inspect.wav");story.flags[spot.flag]=true;inspect_text=spot.text;inspect_time=8;save_slot(0,false);return
+	if near_exit() and age>0.4:story.advance();enter_node()
 
 func _draw():
 	draw_rect(Rect2(0,0,1920,1080),Color("081218"))
@@ -312,12 +335,26 @@ func _draw():
 	elif scene=="room":
 		draw_cover(tex("res://assets/art/room.png"),Rect2(0,0,1920,1080))
 		draw_city_lights()
-		if mode=="game" and story.node().get("kind")=="ring":
-			draw_texture_rect(tex("res://assets/art/phone.png"),Rect2(1360,130+maxf(0,1-age)*500,270,560),false)
+		if story.id=="waiting":
+			var slip=tex("res://assets/art/paper.png")
+			draw_texture_rect(slip,Rect2(474,430,54,93),false,Color(0.69,0.66,0.58))
+	elif scene in ["glass","echo"]:
+		draw_cover(tex("res://assets/art/glass.png"),Rect2(0,0,1920,1080),Color(0.67,0.75,0.87) if scene=="echo" else Color.WHITE)
+		if scene=="echo":
+			var a=clampf(age*2,0,1)
+			var active=story.node().speaker.begins_with("ЛИЗА") or story.id in ["voice","ask"]
+			var light=1.0 if active else 0.73
+			var pos=Vector2(980+26*(1-a),64+sin(clock_time*2)*4)
+			var portrait=tex("res://assets/art/lisa.png")
+			if story.id in ["voice","ask"]:
+				for j in range(64):
+					var dx=sin(j*3.1+clock_time*13)*2 if j%5 else 0.0
+					draw_texture_rect_region(portrait,Rect2(pos+Vector2(dx,j*15),Vector2(640,15)),Rect2(0,j*24,1024,24),Color(0.59,0.85,0.99,a*0.86))
+			else:draw_texture_rect(portrait,Rect2(pos,Vector2(640,960)),false,Color(light,light,light,a))
 	elif scene=="call":
 		draw_cover(tex("res://assets/art/call.png"),Rect2(0,0,1920,1080))
 	elif scene=="corridor":
-		draw_cover(tex("res://assets/art/archive.png"),Rect2(0,0,1920,1080),Color(0.65,0.72,0.8))
+		draw_cover(tex("res://assets/art/lift.png"),Rect2(0,0,1920,1080))
 	elif scene in ["archive","meeting","dawn"]:
 		var path="res://assets/art/archive.png" if scene=="archive" else "res://assets/art/meeting.png"
 		if ResourceLoader.exists(path):
@@ -331,7 +368,7 @@ func _draw():
 				draw_portraits()
 	if mode=="game" and scene=="archive" and story.node().get("kind") not in ["walk","explore"]:draw_portraits()
 	if scene in ["bridge","meeting","city","room","call"]:
-		for i in range(85):
+		for i in range(38 if settings.eco else 85):
 			var x=fmod(i*157.9-clock_time*75+100000,1920);var y=fmod(i*89.1+clock_time*430,1080)
 			draw_line(Vector2(x,y),Vector2(x-6,y+22),Color(0.58,0.7,0.75,0.13),1)
 	if mode=="game" and story.node().get("kind")=="prologue":
@@ -340,8 +377,11 @@ func _draw():
 	# Subtle bottom scrim; never obscures the dialogue layer.
 	for i in range(12):draw_rect(Rect2(0,780+i*25,1920,25),Color(0.015,0.025,0.035,0.03+i*0.045))
 	if mode=="menu":draw_rect(Rect2(0,0,880,1080),Color(0.02,0.035,0.045,0.83))
-	if mode=="game" and panel_mode=="":draw_exploration_hint()
-	if inspect_time>0:
+	if mode=="game" and panel_mode=="":
+		draw_exploration_hint()
+		if hint and hint.text!="":
+			draw_rect(Rect2(54,984,minf(1780,font.get_string_size(hint.text,HORIZONTAL_ALIGNMENT_LEFT,-1,26).x+48),62),Color(0.018,0.036,0.05,0.88))
+	if mode=="game" and inspect_time>0:
 		draw_rect(Rect2(220,780,1480,118),Color(0.02,0.04,0.05,0.96))
 		draw_multiline_string(font,Vector2(250,825),inspect_text,HORIZONTAL_ALIGNMENT_LEFT,1420,26,-1,INK)
 	if mode=="game" and panel_mode=="":draw_notice()
@@ -364,7 +404,7 @@ func draw_bridge():
 	draw_supports(camera,scale_world)
 	for i in range(sections.size()):
 		var x=i*2172*scale_world-camera
-		if x<1920 and x+2172*scale_world>0:draw_texture_rect(tex(sections[i]),Rect2(x,145,2172*scale_world,724*scale_world),false)
+		if x<1920 and x+2172*scale_world>0:draw_texture_rect(tex(sections[i]),Rect2(x-23,145+bridge.offsets[i]*scale_world,2172*scale_world+46,724*scale_world),false)
 	draw_actor(Vector2(story.x*scale_world-camera,145+route_y(story.x)*scale_world),false,moving)
 	var roy_x=10710*scale_world-camera
 	if roy_x<2000:draw_actor(Vector2(roy_x,145+route_y(10710)*scale_world),true,false)
@@ -373,17 +413,23 @@ func draw_bridge():
 		if x>0 and x<1920:draw_circle(Vector2(x,145+route_y(spot.x)*scale_world-150),6,AMBER)
 
 func draw_actor(pos: Vector2, roy: bool, walk: bool, actor_scale=1.0):
-	var path="res://assets/bridge/roy_idle.png" if roy else "res://assets/bridge/tony_sprites.png"
-	var frame=0 if not walk else 1+int(walk_clock*directing.walk_fps)%2
-	var rect=Rect2(pos-Vector2(40,138)*actor_scale,Vector2(80,140)*actor_scale)
-	if not roy and facing<0:rect.position.x+=80*actor_scale;rect.size.x=-80*actor_scale
-	draw_texture_rect_region(tex(path),rect,Rect2(0 if roy else frame*48,0,48,84))
+	var size=Vector2(165,165)*actor_scale
+	var frame=[0,1,2,3,4,5,2,3][int(walk_clock*directing.walk_fps)%8] if walk else (7 if reach>0 else 6)
+	var origin=Vector2([224,642,1090,1558,229,665,1094,1582][frame],420 if frame<4 else 871)
+	if roy:
+		draw_texture_rect(tex("res://assets/art/roy_coat.png"),Rect2(pos.x-59,pos.y-173,118,175+sin(clock_time*2)),false)
+		return
+	if not walk:size.y+=sin(clock_time*2.7)*1.3
+	draw_set_transform(pos,0,Vector2(-1 if facing<0 else 1,1))
+	draw_texture_rect_region(tex("res://assets/art/walk.png"),Rect2(-size.x*.5,-size.y,size.x,size.y),Rect2(origin-Vector2(208,420),Vector2(416,420)),Color.WHITE)
+	draw_set_transform(Vector2.ZERO)
 
 func play(player: AudioStreamPlayer, file: String):
 	var path="res://assets/audio/"+file
 	if ResourceLoader.exists(path):player.stream=load(path);player.play()
 
 func apply_settings():
+	Engine.max_fps=30 if settings.eco else 60
 	music.volume_db=linear_to_db(float(settings.music)*0.5)
 	ambience.volume_db=linear_to_db(float(settings.effects)*0.4)
 	fx.volume_db=linear_to_db(float(settings.effects)*0.18)
@@ -402,7 +448,7 @@ func write_json(path, data) -> bool:
 	f.store_string(JSON.stringify(data));f.flush();f.close()
 	return DirAccess.rename_absolute(path+".tmp",path)==OK
 
-func save_path(slot: int) -> String:return "user://save_%d.json"%slot
+func save_path(slot: int) -> String:return "user://echo_%d.json"%slot
 
 func save_slot(slot: int, notify=true):
 	var data=story.snapshot();data["chapter"]=chapter;data["date"]=Time.get_datetime_string_from_system(false,true)
@@ -420,7 +466,7 @@ func load_slot(slot: int):
 		entry.text=legacy.texts.get(entry.text,entry.text)
 		entry.speaker=legacy.speakers.get(entry.speaker,entry.speaker)
 	notices_seen=data.get("notices_seen",[]).duplicate()
-	mode="game";last_scene="";enter_node(false)
+	fx.stream_paused=false;facing=1;reach=0;mode="game";last_scene="";enter_node(false)
 	if story.node().get("kind")=="prologue":prologue.restore(data.get("prologue",{}))
 
 func open_panel(title: String):
@@ -471,6 +517,7 @@ func show_settings():
 		slider.mouse_entered.connect(func():select_control(slider))
 		slider.focus_entered.connect(func():select_control(slider))
 		slider.value_changed.connect(func(value):settings[key]=value;apply_settings();write_json("user://settings.json",settings))
+	button(overlay,"Графика    /    "+("Экономная · 30 к/с" if settings.eco else "Плавная · 60 к/с"),Vector2(170,710),func():settings.eco=not settings.eco;apply_settings();write_json("user://settings.json",settings);show_settings(),1000)
 	button(overlay,tr_ui("Fullscreen: ")+(tr_ui("ON") if settings.fullscreen else tr_ui("OFF"))+"   /   F11",Vector2(170,820),func():toggle_fullscreen();show_settings(),1000)
 	label(overlay,tr_ui("A / D or arrows: move    E: interact    Enter / Space: advance    1–3: choose"),Vector2(170,950),23,MUTED)
 
@@ -486,7 +533,7 @@ func show_history():
 
 func show_credits():
 	open_panel("");panel_mode="АВТОРЫ"
-	var credits=[["Идея",185,23],["Дмитрий Щукин",235,34],["Создано с помощью",340,23],["OpenAI / ChatGPT · Python",390,28],["Движок",490,23],["Godot 4.4.1",540,28]]
+	var credits=[["Идея и мир",185,23],["dschkn",235,34],["Создано с помощью",340,23],["OpenAI / ChatGPT · Python",390,28],["Движок",490,23],["Godot 4.7.2",540,28]]
 	for item in credits:
 		var l=label(overlay,item[0],Vector2(0,item[1]),item[2],INK,1920);l.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 	for item in [["https://github.com/dschkn","https://github.com/dschkn",665],["YouTube: @dschkn","https://www.youtube.com/@dschkn",725]]:
@@ -506,7 +553,7 @@ func shutdown():
 func draw_portraits():
 	for actor in directing.characters:
 		var r=actor.rect;var strength=portrait_values.get(actor.id,directing.speaker_dim)
-		draw_texture_rect(tex("res://assets/art/"+actor.image),Rect2(r[0],r[1],r[2],r[3]),false,Color(strength,strength,strength,1))
+		draw_texture_rect(tex("res://assets/art/"+actor.image),Rect2(r[0],r[1]+3*sin(clock_time*1.8+r[0]),r[2],r[3]),false,Color(strength,strength,strength,1))
 
 func tr_ui(key: String) -> String:
 	return ui_text.get(key,key)
@@ -525,7 +572,7 @@ func move_walker(direction: int, dt: float):
 func available_objects() -> Array:
 	if mode!="game":return []
 	var n=story.node()
-	var spots=room_objects if background_scene()=="room" else (n.get("hotspots",[]) if n.get("kind")=="explore" else [])
+	var spots=room_objects if story.id=="waiting" else (n.get("hotspots",[]) if n.get("kind")=="explore" else [])
 	return spots.filter(func(spot):
 		return (not spot.has("requires") or story.flags.get(spot.requires,false)) and (not spot.has("hide_when") or not story.flags.get(spot.hide_when,false)) and (not spot.has("requires_kind") or spot.requires_kind==n.get("kind")))
 
@@ -538,6 +585,11 @@ func object_at(point: Vector2) -> Dictionary:
 		if object_rect(spot).has_point(point):return spot
 	return {}
 
+func unlocked():
+	for flag in story.node().get("needs",[]):
+		if not story.flags.get(flag,false):return false
+	return true
+
 func click_object(point: Vector2):
 	if panel_mode!="" or is_instance_valid(viewer) or fade>0 or click_lock>0:return
 	var spot=object_at(point)
@@ -547,8 +599,11 @@ func click_object(point: Vector2):
 	inspect_sound.stop()
 	play(inspect_sound,"inspect.wav")
 	if spot.type=="document":open_document(spot.image);return
-	if spot.type=="phone":advance();return
-	if spot.type=="progress":
+	if spot.type in ["phone","progress"]:
+		if age<0.55 or not unlocked():
+			inspect_text=story.node().goal;inspect_time=3;return
+		if spot.type=="phone":
+			story.advance();enter_node();return
 		idle_time=0
 		story.mark_read();story.enter(spot.to);enter_node();return
 	inspect_text=spot.text;inspect_time=exploration.comment_seconds
@@ -567,10 +622,11 @@ func hint_strength() -> float:
 	return sin(PI*phase/exploration.pulse_duration)*(exploration.strong_alpha if strong else exploration.hint_alpha)
 
 func draw_exploration_hint():
-	var strength=hint_strength()
+	var strength=0.9 if Input.is_physical_key_pressed(KEY_SHIFT) else hint_strength()*3.0
 	if strength<=0:return
 	for spot in available_objects():
-		if spot.type not in ["progress","phone"] or object_rect(spot).has_point(get_viewport().get_mouse_position()):continue
+		if unlocked() and spot.type not in ["progress","phone"]:continue
+		if not unlocked() and (spot.get("flag","") not in story.node().needs or story.flags.get(spot.flag,false)):continue
 		var r=object_rect(spot)
 		# Small highlight on existing glass/metal, never an object outline.
 		var center=r.position+Vector2(r.size.x*0.70,r.size.y*0.36)
@@ -601,6 +657,7 @@ func update_speaker_targets(n):
 
 func draw_notice():
 	if notice_text.is_empty() or notice_age>=directing.notice_seconds:return
+	if story.node().get("kind")=="explore" and inspect_time>0:return
 	var a=minf(notice_age/0.7,(directing.notice_seconds-notice_age)/1.2)
 	a=clampf(a,0,1)*(0.72+0.13*sin(notice_age*2))
 	draw_string(font,Vector2(75,940),notice_text,HORIZONTAL_ALIGNMENT_LEFT,1720,23,Color(0.66,0.68,0.68,a))
@@ -617,7 +674,17 @@ func parallax_rect(index:int,scroll:float,bridge_scene:bool) -> Rect2:
 func draw_city(scroll:float,bridge_scene:bool):
 	for i in range(directing.parallax.size()):
 		if bridge_scene and i==2:continue
-		draw_texture_rect(tex("res://assets/art/"+directing.parallax[i].image),parallax_rect(i,scroll,bridge_scene),false)
+		var path="res://assets/art/"+directing.parallax[i].image
+		var layer=tex(path)
+		if bridge_scene:
+			var key=path+"-mist"
+			if not textures.has(key):
+				var source=layer.get_image()
+				source.resize(430+i*210,242+i*118,Image.INTERPOLATE_LANCZOS)
+				textures[key]=ImageTexture.create_from_image(source)
+			layer=textures[key]
+		draw_texture_rect(layer,parallax_rect(i,scroll,bridge_scene),false)
+		if bridge_scene:draw_rect(Rect2(0,0,1920,1080),Color(0.23,0.33,0.42,0.40 if i==0 else 0.34))
 
 func draw_supports(camera:float,world_scale:float):
 	var src=directing.support_source
@@ -626,7 +693,7 @@ func draw_supports(camera:float,world_scale:float):
 		var x=support[0]*world_scale-camera
 		var width=support[2]*world_scale
 		if x>1920 or x+width<0:continue
-		var y=145+support[1]*world_scale
+		var y=145+(support[1]+bridge.offsets[clampi(int(support[0]/2172),0,4)])*world_scale
 		var count=maxi(1,int(ceil(width/70)))
 		var column_width=width/count
 		var scale=column_width/(src[2]-src[0])
@@ -640,10 +707,10 @@ func background_scene() -> String:
 
 func select_control(control:Control):
 	if control==selected_control or (control is BaseButton and control.disabled):return
-	selected_control=control;ui_select_count+=1;play(ui_select,"menu_choise.mp3")
+	selected_control=control;ui_select_count+=1;play(ui_select,"select.ogg")
 
 func confirm_control():
-	ui_confirm_count+=1;play(ui_confirm,"menu_click.mp3")
+	ui_confirm_count+=1;play(ui_confirm,"click.ogg")
 
 func draw_city_lights():
 	for light in directing.lights:

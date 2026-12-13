@@ -1,7 +1,7 @@
 {
-  "bridge_speed": 315.0,
-  "step_interval": 0.68,
-  "walk_fps": 4.5,
+  "bridge_speed": 225,
+  "step_interval": 0.37,
+  "walk_fps": 10.8,
   "notice_seconds": 5.0,
   "speaker_dim": 0.45,
   "speaker_transition": 0.28,
