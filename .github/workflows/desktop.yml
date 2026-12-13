@@ -1,0 +1,51 @@
+name: Desktop
+on:
+  push:
+    branches: [main, feature/echo]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Godot 4.7.2
+        run: |
+          url=https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/Godot_v4.7.2-stable
+          curl -fLsS --retry 3 "${url}_linux.x86_64.zip" -o editor.zip
+          unzip -q editor.zip
+          sudo mv Godot*_linux.x86_64 /usr/local/bin/godot
+          curl -fLsS --retry 3 "${url}_export_templates.tpz" -o templates.zip
+          unzip -jo templates.zip templates/macos.zip templates/version.txt -d "$HOME/.local/share/godot/export_templates/4.7.2.stable"
+      - name: Verify routes and package
+        working-directory: desktop
+        run: |
+          python3 tests/test_graph.py
+          godot --headless --import
+          godot --headless -s tests/play.gd
+          godot --headless --export-release macOS "$GITHUB_WORKSPACE/Afterglow-Shift-macOS.zip"
+          python3 tests/verify_macos.py ../Afterglow-Shift-macOS.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macOS
+          path: Afterglow-Shift-macOS.zip
+  mac:
+    needs: export
+    runs-on: macos-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: macOS
+      - name: Check signature and start native executable
+        run: |
+          ditto -x -k Afterglow-Shift-macOS.zip .
+          app="AFTERGLOW SHIFT.app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          bin="$app/Contents/MacOS/AFTERGLOW SHIFT"
+          lipo -archs "$bin"
+          "$bin" --headless -- --smoke 2>&1 | tee start.log
+          grep AFTERGLOW_MENU_READY start.log
+          ! grep -E 'SCRIPT ERROR|Failed to load|Parse Error' start.log

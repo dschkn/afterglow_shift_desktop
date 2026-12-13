@@ -1,0 +1,10 @@
+{
+  "room": [],
+  "sections": [
+    "res://assets/bridge/sections/01_bridge_section_01_crane.png",
+    "res://assets/bridge/sections/02_bridge_section_02_overhead_catwalk.png",
+    "res://assets/bridge/sections/03_bridge_section_03_excavator.png",
+    "res://assets/bridge/sections/04_bridge_section_04_tank_complex.png",
+    "res://assets/bridge/sections/05_bridge_section_05_tower03_final.png"
+  ]
+}
