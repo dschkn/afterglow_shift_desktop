@@ -20,7 +20,12 @@ func transition(next:String,seconds=2.0,force=false):
 	file=next;duration=maxf(0.01,seconds);remaining=duration;starts=gains.duplicate();targets=[0.0,0.0]
 	if not file.is_empty():
 		active=1-active
-		players[active].stop();players[active].stream=load("res://assets/audio/"+file)
+		players[active].stop()
+		if file=="Symmetry.mp3":
+			var bytes=FileAccess.get_file_as_bytes("res://assets/audio/Symmetry.part00")
+			bytes.append_array(FileAccess.get_file_as_bytes("res://assets/audio/Symmetry.part01"))
+			players[active].stream=AudioStreamMP3.load_from_buffer(bytes)
+		else:players[active].stream=load("res://assets/audio/"+file)
 		gains[active]=0.0;starts[active]=0.0;players[active].volume_db=-80
 		players[active].play();targets[active]=1.0
 func _process(dt):

@@ -37,7 +37,6 @@ var portrait_age=0.0
 var notice_text=""
 var notice_age=0.0
 var notices_seen=[]
-var walk_clock=0.0
 var ambience = AudioStreamPlayer.new()
 var fx = AudioStreamPlayer.new()
 var footstep = AudioStreamPlayer.new()
@@ -52,7 +51,6 @@ var ui_text = JSON.parse_string(FileAccess.get_file_as_string("res://data/ui_ru.
 var exploration = JSON.parse_string(FileAccess.get_file_as_string("res://data/exploration.json"))
 var idle_time = 0.0
 var click_lock = 0.0
-var step_clock = 0.0
 var skip_clock = 0.0
 var ui_select=AudioStreamPlayer.new()
 var ui_confirm=AudioStreamPlayer.new()
@@ -103,7 +101,7 @@ func _ready():
 				if target=="start":prologue.elapsed=84
 				if target=="start2":prologue.part=1;prologue.elapsed=13
 				if target=="bridge_end":story.x=10615
-				if target=="bridge_walk":story.x=430;moving=true;walk_clock=0.1
+				if target=="bridge_walk":story.x=430;moving=true;stride=0.1
 				if target=="waiting":idle_time=0
 				if target in ["paper","faust"]:open_document(target+".png");viewer.opacity=1
 				portrait_age=1
@@ -147,7 +145,7 @@ func shade(parent, rect: Rect2, color: Color):
 func menu():
 	mode="menu"; panel_mode=""; clear(ui);clear(overlay);overlay.size=Vector2.ZERO; body=null; hint=null
 	fade=0;ui.modulate.a=1;fx.stream_paused=false;fx.stop();footstep.stop();ambience.stop();audio_key="menu"
-	music.envelope=1;music.transition("city.ogg",directing.music_transition)
+	music.envelope=1;music.transition("afterglow_shift_main.wav",directing.music_transition)
 	label(ui,tr_ui("A   N I G H T   O N   T H E   R I V E R"),Vector2(110,150),20,MUTED)
 	label(ui,"AFTERGLOW",Vector2(100,205),105)
 	label(ui,"S H I F T",Vector2(110,335),44,AMBER)
@@ -176,24 +174,27 @@ func enter_node(save=true):
 	fade=0.8 if scene!=last_scene else 0.0
 	last_scene=scene
 	dialogue_delay=fade+directing.room_pause if story.id=="intro3" else 0.0
-	var key="outside" if scene in ["city","room","call","bridge","meeting"] else "inside"
+	var key="outside" if scene in ["city","room","call","bridge","meeting","roof"] else "inside"
 	if scene=="dawn" or story.id in ["cut","notch"]:key="quiet"
 	if key!=audio_key:
-		audio_key=key;ambience.stop()
-		if key=="outside":play(ambience,"rain.ogg")
+		audio_key=key;ambience.stop();ambience.pitch_scale=1.0
+		if key=="outside":play(ambience,"street_rain.mp3")
 		elif key=="inside":play(ambience,"archive_hum.wav")
-	var music_file=scene+".ogg" if story.id not in ["cut","notch","end2"] else ""
+	var music_file={"city":"Symmetry.mp3","bridge":"SCP-x1x.mp3","dawn":"afterglow_shift_main.wav"}.get(scene,"")
 	music.envelope=1;music.transition(music_file,directing.music_transition)
 	update_speaker_targets(n)
 	notice_text="";notice_age=0
 	if n.has("notice") and not story.id in notices_seen:
 		notice_text=n.notice;notices_seen.append(story.id)
 	var kind=n.get("kind","line")
-	if kind=="walk":story.x=minf(story.x,n.get("movement_limit",n.length))
+	if kind=="walk":
+		story.x=clampf(story.x,20,n.get("movement_limit",n.length))
+		reset_walk()
 	if story.id in ["cut","notch"]:play(fx,"bell.ogg")
 	if story.id in ["transmit","glass_walk"]:play(fx,"print.ogg")
-	if kind=="ring":play(fx,"bell.ogg")
+	if kind=="ring":play(fx,"nokia_ringtone.mp3")
 	apply_settings()
+	if scene!="pump":ambience.pitch_scale=1.0
 	if kind=="prologue":
 		prologue.reset()
 		if save:save_slot(0,false)
@@ -244,10 +245,13 @@ func advance():
 	var n=story.node();var kind=n.get("kind","line")
 	if age<0.42 or fade>0:return
 	if kind=="ring":return
-	if kind=="prologue":prologue.advance();return
+	if kind=="prologue":
+		if prologue.ready_for_click() and not prologue.exiting:play(inspect_sound,"inspect.wav")
+		prologue.advance();return
 	if dialogue_delay>0:return
 	if kind in ["walk","explore","ending","wait"] or n.has("choices"):return
 	if body and reveal < body.text.length() and kind!="ring":reveal=body.text.length();return
+	play(inspect_sound,"inspect.wav")
 	story.advance();enter_node()
 
 func _unhandled_input(event):
@@ -274,6 +278,7 @@ func _unhandled_input(event):
 func _process(dt):
 	clock_time+=dt;toast_time=maxf(0,toast_time-dt)
 	music.paused=panel_mode!="" or is_instance_valid(viewer)
+	ambience.stream_paused=music.paused
 	if panel_mode=="" and not is_instance_valid(viewer):fade=maxf(0,fade-dt)
 	if panel_mode!="" or is_instance_valid(viewer):footstep.stop()
 	if is_instance_valid(viewer):queue_redraw();return
@@ -283,7 +288,11 @@ func _process(dt):
 		var n=story.node();var kind=n.get("kind","line")
 		if kind=="ending" and age>=4 and age-dt<4:show_credits()
 		if kind=="prologue":
+			var old_time=prologue.elapsed
 			var finished=prologue.tick(dt);music.envelope=1-prologue.opacity()
+			var interval=prologue.config.line_seconds if prologue.part==0 else prologue.config.block_seconds
+			if not prologue.ready_for_click() and floori(old_time/interval)!=floori(prologue.elapsed/interval):
+				play(inspect_sound,"inspect.wav")
 			if finished:music.stop();story.advance();enter_node()
 			queue_redraw();return
 		var text_dt=maxf(0,dt-dialogue_delay)
@@ -307,19 +316,21 @@ func _process(dt):
 		if kind=="walk":
 			var direction=int(Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT))-int(Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT))
 			move_walker(direction,dt)
-			step_clock+=dt
-			if moving:walk_clock+=dt;reach=0
-			music.envelope=0.62+0.38*absf(sin(story.x/1480.0))
-			ambience.volume_db=linear_to_db(settings.effects*(0.26+0.21*sin(story.x/650.0)))
-			if moving and step_clock>directing.step_interval:play(footstep,"steps.ogg");step_clock=0
-			if not moving:footstep.stop();step_clock=directing.step_interval
+			if moving:reach=0
+			if n.scene=="bridge":
+				music.envelope=0.62+0.38*absf(sin(story.x/1480.0))
+				ambience.volume_db=linear_to_db(settings.effects*(0.26+0.21*sin(story.x/650.0)))
+			elif n.scene=="pump":
+				ambience.pitch_scale=0.83+0.13*sin(story.x/470.0)
+			else:ambience.volume_db=linear_to_db(settings.effects*(0.33+0.08*sin(story.x/235.0)))
 			autosave_clock+=dt
 			if autosave_clock>4:save_slot(0,false);autosave_clock=0
 			if hint:
 				hint.text="E   Заговорить с Роем" if near_exit() else ("←   →     Идти по мосту" if story.x<700 else "")
+				if n.scene!="bridge":hint.text=("E   "+("Спуститься к мосту" if n.scene=="roof" else "К лифту")) if near_exit() else "←   →     "+n.text
 				hint.modulate.a=0.70+0.20*sin(clock_time*1.4)
 				for spot in n.get("hotspots",[]):
-					if absf(story.x-spot.x)<130:hint.text="E   "+spot.name
+					if absf(story.x-spot.x)<(65 if n.scene=="bridge" else 115) and not committed:hint.text="E   "+spot.name
 		if Input.is_physical_key_pressed(KEY_TAB) and story.id in story.seen and kind=="line" and not n.has("choices") and dialogue_delay<=0:
 			skip_clock+=dt
 			if skip_clock>0.25:story.advance();enter_node();skip_clock=0
@@ -329,16 +340,17 @@ func interact():
 	if mode!="game" or panel_mode!="" or story.node().get("kind")!="walk":return
 	var n=story.node()
 	for spot in n.get("hotspots",[]):
-		if absf(story.x-spot.x)<130:
+		if absf(story.x-spot.x)<(65 if n.scene=="bridge" else 115) and not committed:
 			if not story.flags.get(spot.flag,false):story.history.append({"speaker":"НАБЛЮДЕНИЕ","text":spot.text})
 			reach=0.85;play(inspect_sound,"inspect.wav");story.flags[spot.flag]=true;inspect_text=spot.text;inspect_time=8;save_slot(0,false);return
-	if near_exit() and age>0.4:story.advance();enter_node()
+	if near_exit() and age>0.4:play(inspect_sound,"inspect.wav");story.advance();enter_node()
 
 func _draw():
 	draw_rect(Rect2(0,0,1920,1080),Color("081218"))
 	var scene="meeting" if mode=="menu" else background_scene()
 	if scene=="city":draw_city(clock_time,false)
 	elif scene=="bridge":draw_bridge()
+	elif scene in ["roof","pump","dawn"]:draw_place(scene)
 	elif scene=="room":
 		draw_cover(tex("res://assets/art/room.png"),Rect2(0,0,1920,1080))
 		draw_city_lights()
@@ -362,7 +374,7 @@ func _draw():
 		draw_cover(tex("res://assets/art/call.png"),Rect2(0,0,1920,1080))
 	elif scene=="corridor":
 		draw_cover(tex("res://assets/art/lift.png"),Rect2(0,0,1920,1080))
-	elif scene in ["archive","meeting","dawn"]:
+	elif scene in ["archive","meeting"]:
 		var path="res://assets/art/archive.png" if scene=="archive" else "res://assets/art/meeting.png"
 		if ResourceLoader.exists(path):
 			var zoom=1.0 if scene=="archive" else 1.0+0.014*sin(clock_time*0.08)
@@ -399,11 +411,125 @@ func draw_cover(t, rect: Rect2, color=Color.WHITE):
 	var size=t.get_size();var ratio=maxf(rect.size.x/size.x,rect.size.y/size.y);var source=rect.size/ratio
 	draw_texture_rect_region(t,rect,Rect2((size-source)/2,source),color)
 
-func route_y(x: float) -> float:
-	var route=bridge.route
-	for i in range(route.size()-1):
-		if x<=route[i+1][0]:return lerpf(route[i][1],route[i+1][1],clampf((x-route[i][0])/(route[i+1][0]-route[i][0]),0,1))
-	return route[-1][1]
+const AIR=["vault","drop"]
+const LADDER=["rungs","ladder"]
+var motion="Idle"
+var committed=0
+var landing=0.0
+var stride=0.0
+var still=0.0
+var phase=0.0
+var last_step=0
+var actor_box=Rect2()
+
+func segment(x:float,d:int=1)->int:
+	for i in range(1,bridge.route.size()):
+		var end=bridge.route[i][0]
+		if x<end or (d<0 and x==end):return i
+	return bridge.route.size()-1
+
+func route_y(x:float)->float:
+	var i=segment(x)
+	var a=bridge.route[i-1]
+	var b=bridge.route[i]
+	var t=clampf(inverse_lerp(a[0],b[0],x),0,1)
+	var y=lerpf(a[1],b[1],t)
+	if b[2] in AIR:
+		return y-4.0*t*(1-t)*(24+absf(b[1]-a[1])*0.32)
+	if b[2]=="step":return lerpf(a[1],b[1],smoothstep(0.0,1.0,t))
+	if b[2]=="stairs":
+		var steps=maxi(1,roundi(absf(b[1]-a[1])/bridge.step_height))
+		var u=t*steps
+		return lerpf(a[1],b[1],(floorf(u)+smoothstep(0.18,0.82,u-floorf(u)))/steps)
+	return y
+
+func reset_walk():
+	motion="Idle";committed=0;landing=0;stride=0;still=0;phase=0;last_step=0
+	if story.node().scene=="bridge":
+		var i=segment(story.x)
+		if bridge.route[i][2] in AIR and story.x>bridge.route[i-1][0]:committed=facing
+		move_walker(0,0)
+
+func move_walker(direction:int,dt:float):
+	var n=story.node()
+	var on_bridge=n.scene=="bridge"
+	var before=story.x
+	var remaining=dt
+	var distance=0.0
+	var landed=false
+	motion="Idle"
+	while remaining>0.000001:
+		if landing>0:
+			var hold=minf(remaining,landing)
+			landing-=hold;remaining-=hold;motion="Land"
+			continue
+		var d=committed if committed!=0 else direction
+		if d==0:break
+		facing=d
+		if not on_bridge:
+			story.x=clampf(story.x+d*remaining*165,20,n.movement_limit)
+			distance=absf(story.x-before)
+			if distance>0:motion="Walk"
+			break
+		var index=segment(story.x,d)
+		var a=bridge.route[index-1]
+		var b=bridge.route[index]
+		var kind=b[2]
+		var target=clampf(b[0] if d>0 else a[0],20,n.movement_limit)
+		if target==story.x:break
+		var span=Vector2(b[0]-a[0],b[1]-a[1])
+		var factor=span.length()/span.x
+		var speed=bridge.movement_speed
+		if kind in AIR:
+			committed=d
+			speed=span.length()/0.84
+		elif kind in LADDER:speed=68
+		elif kind in ["stairs","step"]:speed=76
+		var travel=minf(absf(target-story.x)*factor,speed*remaining)
+		remaining-=travel/speed
+		distance+=travel
+		story.x=move_toward(story.x,target,travel/factor+0.0000001)
+		phase=inverse_lerp(a[0],b[0],story.x)
+		var dy=span.y*d
+		motion="Walk"
+		if kind in AIR:
+			var slope=span.y-(4-8*phase)*(24+absf(span.y)*0.32)
+			motion="Jump" if slope*d<0 else "Fall"
+			if story.x==target:
+				committed=0;landing=0.14;motion="Land";landed=true
+		elif kind in LADDER:motion="Climb"
+		elif kind in ["stairs","step"]:motion="Step Up" if dy<0 else "Step Down"
+		elif absf(span.y)>5:motion="Ascend" if dy<0 else "Descend"
+	moving=distance>0
+	still=0 if moving else still+dt
+	if on_bridge:
+		var s=float(bridge.scale)
+		actor_box=Rect2(Vector2(story.x,route_y(story.x))-Vector2(17,121)*s,Vector2(34,121)*s)
+		if motion=="Idle" and bridge.route[segment(story.x)][2] in LADDER and story.x>bridge.route[segment(story.x)-1][0]:motion="Climb"
+		if committed!=0 and motion=="Idle":motion="Jump"
+	if motion not in ["Jump","Fall","Land"]:
+		stride+=distance/(29.0 if motion=="Climb" else (51.0 if on_bridge else 137.0))
+	var beat=floori(stride*2)
+	if landed or (moving and beat!=last_step and motion not in ["Jump","Fall"]):
+		play(footstep,"steps.mp3")
+	elif motion in ["Idle","Jump","Fall"]:footstep.stop()
+	last_step=beat
+
+func draw_ladders(camera:float,scale_world:float):
+	for i in range(1,bridge.route.size()):
+		var a=bridge.route[i-1]
+		var b=bridge.route[i]
+		if b[2]!="ladder":continue
+		var x=(a[0]+b[0])*0.5*scale_world-camera
+		if x< -40 or x>1960:continue
+		var top=145+minf(a[1],b[1])*scale_world
+		var bottom=145+maxf(a[1],b[1])*scale_world
+		for side in [-16,16]:
+			draw_line(Vector2(x+side,top-23),Vector2(x+side,bottom),Color("171620"),6)
+			draw_line(Vector2(x+side-1,top-23),Vector2(x+side-1,bottom),Color("a98058"),2)
+		for y in range(int(bottom)-7,int(top)-20,-12):
+			draw_line(Vector2(x-15,y),Vector2(x+15,y),Color("29222a"),5)
+			draw_line(Vector2(x-15,y-2),Vector2(x+15,y-2),Color("b09069"),2)
 
 func draw_bridge():
 	var scale_world=1.35;var camera=clampf(story.x*scale_world-620,0,10860*scale_world-1920)
@@ -412,23 +538,80 @@ func draw_bridge():
 	for i in range(sections.size()):
 		var x=i*2172*scale_world-camera
 		if x<1920 and x+2172*scale_world>0:draw_texture_rect(tex(sections[i]),Rect2(x-23,145+bridge.offsets[i]*scale_world,2172*scale_world+46,724*scale_world),false)
-	draw_actor(Vector2(story.x*scale_world-camera,145+route_y(story.x)*scale_world),false,moving)
+	draw_ladders(camera,scale_world)
+	draw_actor(Vector2(story.x*scale_world-camera,145+route_y(story.x)*scale_world),false,moving,bridge.scale)
 	var roy_x=10710*scale_world-camera
-	if roy_x<2000:draw_actor(Vector2(roy_x,145+route_y(10710)*scale_world),true,false)
+	if roy_x<2000:draw_actor(Vector2(roy_x,145+route_y(10710)*scale_world),true,false,bridge.scale)
 	for spot in story.node().get("hotspots",[]):
 		var x=spot.x*scale_world-camera
-		if x>0 and x<1920:draw_circle(Vector2(x,145+route_y(spot.x)*scale_world-150),6,AMBER)
+		if x>0 and x<1920:draw_circle(Vector2(x,145+route_y(spot.x)*scale_world-97),4,AMBER)
 
-func draw_actor(pos: Vector2, roy: bool, walk: bool, actor_scale=1.0):
-	var size=Vector2(165,165)*actor_scale
-	var frame=[0,1,2,3,4,5,2,3][int(walk_clock*directing.walk_fps)%8] if walk else (7 if reach>0 else 6)
-	var origin=Vector2([224,642,1090,1558,229,665,1094,1582][frame],420 if frame<4 else 871)
-	if roy:
-		draw_texture_rect(tex("res://assets/art/roy_coat.png"),Rect2(pos.x-59,pos.y-173,118,175+sin(clock_time*2)),false)
+const POSES=[
+	Rect2(68,62,215,252),Rect2(453,8,194,253),Rect2(780,27,246,275),Rect2(1164,105,203,209),
+	Rect2(111,330,147,345),Rect2(461,327,154,348),Rect2(799,340,190,335),Rect2(1168,410,191,267),
+	Rect2(66,690,253,385),Rect2(440,686,175,385),Rect2(791,689,194,380),Rect2(1138,688,260,382)
+]
+func pose_at(pos:Vector2,index:int,s:float,dir:int):
+	var src=POSES[index]
+	var size=src.size*s*(0.46 if index>=8 else 0.455)
+	draw_set_transform(pos,0,Vector2(dir,1))
+	draw_texture_rect_region(tex("res://assets/art/poses.png"),Rect2(Vector2(-size.x*0.5,-size.y),size),src)
+	draw_set_transform(Vector2.ZERO)
+
+func draw_place(scene:String):
+	var row=0 if scene=="dawn" else (1 if scene=="roof" else 2)
+	var src=Rect2(60,512*row+2,904,508)
+	draw_texture_rect_region(tex("res://assets/art/places.png"),Rect2(0,0,1920,1080),src)
+	if row==0:
+		if story.id=="dawn":
+			var opacity=1.0-smoothstep(0.0,3.8,age)
+			if opacity>0:draw_cover(tex("res://assets/art/glass.png"),Rect2(0,0,1920,1080),Color(1,1,1,opacity))
+		if story.id=="sit":pose_at(Vector2(1290,854),7,1.32,1)
 		return
-	if not walk:size.y+=sin(clock_time*2.7)*1.3
-	draw_set_transform(pos,0,Vector2(-1 if facing<0 else 1,1))
-	draw_texture_rect_region(tex("res://assets/art/walk.png"),Rect2(-size.x*.5,-size.y,size.x,size.y),Rect2(origin-Vector2(208,420),Vector2(416,420)),Color.WHITE)
+	var floor_y=880 if row==1 else 888
+	var p=Vector2(120+story.x,floor_y)
+	draw_set_transform(p,0,Vector2(1,0.12))
+	draw_circle(Vector2.ZERO,62,Color(0,0,0,0.48))
+	draw_set_transform(Vector2.ZERO)
+	draw_actor(p,row==2,moving,1.36)
+	for spot in story.node().hotspots:
+		if not story.flags.has(spot.flag):
+			var point=Vector2(120+spot.x,floor_y-246)
+			draw_arc(point,10+sin(clock_time*3)*2,0,TAU,24,AMBER,2)
+			draw_circle(point,4,INK)
+
+func draw_actor(pos:Vector2,roy:bool,walk:bool,actor_scale=1.0):
+	if roy:
+		if walk or reach>0:
+			pose_at(pos,10 if reach>0 else [8,9,11,10][int(stride*4)%4],actor_scale,facing)
+		else:
+			var dims=Vector2(118,175)*actor_scale
+			draw_texture_rect(tex("res://assets/art/roy_coat.png"),Rect2(pos-Vector2(dims.x/2,dims.y),dims),false)
+		return
+	var extra=-1
+	match motion:
+		"Climb":extra=4+int(stride*2)%2
+		"Jump":extra=0 if (phase if facing>0 else 1-phase)<0.14 else 1
+		"Fall":extra=2
+		"Land":extra=3
+		"Step Up","Ascend","Step Down","Descend":
+			if int(stride*8)%4 in [1,2]:extra=6
+	if not walk and motion=="Idle" and still>5 and fmod(still,9.0)>7.8:extra=0
+	if extra>=0:
+		pose_at(pos,extra,actor_scale,facing)
+		return
+	var frame=[0,1,2,3,4,5][int(stride*6)%6] if walk else (7 if reach>0 else 6)
+	var origin=Vector2([224,642,1090,1558,229,665,1094,1582][frame],420 if frame<4 else 871)
+	var size=Vector2(165,165)*actor_scale
+	var sole=[418,418,418,409,420,416,416,417][frame]
+	# Anchor the bearing boot to the surface under it, including on ramps.
+	if story.node().scene=="bridge" and motion in ["Ascend","Descend","Step Up","Step Down","Idle","Walk"]:
+		var dx=[-99,34,14,-69,-94,18,0,-38][frame]*size.x/416.0*facing/1.35
+		var boot_x=story.x+dx
+		if bridge.route[segment(boot_x)][2] not in AIR+LADDER:
+			pos.y+=clampf(route_y(boot_x)-route_y(story.x),-6,6)*1.35
+	draw_set_transform(pos,0,Vector2(facing,1))
+	draw_texture_rect_region(tex("res://assets/art/walk.png"),Rect2(-size.x*.5,-size.y*sole/420.0,size.x,size.y),Rect2(origin-Vector2(208,420),Vector2(416,420)))
 	draw_set_transform(Vector2.ZERO)
 
 func play(player: AudioStreamPlayer, file: String):
@@ -460,6 +643,7 @@ func save_path(slot: int) -> String:return "user://echo_%d.json"%slot
 func save_slot(slot: int, notify=true):
 	var data=story.snapshot();data["chapter"]=chapter;data["date"]=Time.get_datetime_string_from_system(false,true)
 	data["notices_seen"]=notices_seen.duplicate()
+	data["face"]=facing
 	if story.node().get("kind")=="prologue":data["prologue"]=prologue.snapshot()
 	var ok=write_json(save_path(slot),data)
 	if notify or not ok:toast=tr_ui("Saved") if ok else tr_ui("Could not save");toast_time=3
@@ -473,7 +657,7 @@ func load_slot(slot: int):
 		entry.text=legacy.texts.get(entry.text,entry.text)
 		entry.speaker=legacy.speakers.get(entry.speaker,entry.speaker)
 	notices_seen=data.get("notices_seen",[]).duplicate()
-	fx.stream_paused=false;facing=1;reach=0;mode="game";last_scene="";enter_node(false)
+	fx.stream_paused=false;facing=-1 if data.get("face",1)==-1 else 1;reach=0;mode="game";last_scene="";enter_node(false)
 	if story.node().get("kind")=="prologue":prologue.restore(data.get("prologue",{}))
 
 func open_panel(title: String):
@@ -569,14 +753,9 @@ func tr_ui(key: String) -> String:
 
 func near_exit() -> bool:
 	var n=story.node()
+	if n.scene=="bridge":return actor_box.end.x>=n.interaction_start
 	return story.x>=float(n.get("interaction_start",n.get("length",0)-95))
 
-func move_walker(direction: int, dt: float):
-	var n=story.node()
-	var before=story.x
-	story.x=clampf(story.x+direction*dt*(directing.bridge_speed if n.scene=="bridge" else 180),20,n.get("movement_limit",n.length))
-	moving=not is_equal_approx(story.x,before)
-	if direction!=0:facing=direction
 
 func available_objects() -> Array:
 	if mode!="game":return []
@@ -716,10 +895,10 @@ func background_scene() -> String:
 
 func select_control(control:Control):
 	if control==selected_control or (control is BaseButton and control.disabled):return
-	selected_control=control;ui_select_count+=1;play(ui_select,"select.ogg")
+	selected_control=control;ui_select_count+=1;play(ui_select,"menu_choise.mp3")
 
 func confirm_control():
-	ui_confirm_count+=1;play(ui_confirm,"click.ogg")
+	ui_confirm_count+=1;play(ui_confirm,"menu_click.mp3")
 
 func draw_city_lights():
 	for light in directing.lights:
