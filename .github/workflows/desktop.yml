@@ -52,6 +52,27 @@ jobs:
           grep AFTERGLOW_MENU_READY start.log
           ! grep -E 'SCRIPT ERROR|Failed to load|Parse Error' start.log
 
-          "$bin" --headless -s "$PWD/desktop/tests/play.gd" 2>&1 | tee routes.log
+      - name: Run packaged story using macOS editor test harness
+        run: |
+          curl -fLsS --retry 3 https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/Godot_v4.7.2-stable_macos.universal.zip -o editor.zip
+          ditto -x -k editor.zip .
+          Godot.app/Contents/MacOS/Godot --headless --main-pack "$PWD/AFTERGLOW SHIFT.app/Contents/Resources/AFTERGLOW SHIFT.pck" -s "$PWD/desktop/tests/play.gd" 2>&1 | tee routes.log
           grep '0 failures' routes.log
           ! grep -E 'SCRIPT ERROR|Failed to load|Parse Error' routes.log
+      - name: Render windowed and fullscreen frames from the native application
+        timeout-minutes: 2
+        run: |
+          bin="AFTERGLOW SHIFT.app/Contents/MacOS/AFTERGLOW SHIFT"
+          mkdir frames
+          for scene in bridge_walk dawn; do
+            mode=--windowed
+            if [ "$scene" = dawn ]; then mode=--fullscreen; fi
+            "$bin" "$mode" -- --capture="$scene" 2>&1 | tee "$scene.log"
+            ! grep -E 'SCRIPT ERROR|Failed to load|Parse Error' "$scene.log"
+            cp "$HOME/Library/Application Support/Godot/app_userdata/AFTERGLOW SHIFT/$scene.png" frames/
+            sips -g pixelWidth -g pixelHeight "frames/$scene.png"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macOS-frames
+          path: frames
